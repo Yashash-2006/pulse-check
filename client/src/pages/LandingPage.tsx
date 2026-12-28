@@ -157,7 +157,7 @@ const SECURITY_ITEMS = [
   },
   {
     title: 'HTTP-only cookie sessions',
-    desc: 'Passwords are hashed with bcrypt, sessions live in HTTP-only cookies, and login attempts are rate limited per IP.',
+    desc: 'Passwords are hashed with bcrypt, sessions live in HTTP-only cookies, and login attempts are rate limited in Postgres.',
   },
   {
     title: 'Account isolation & same-origin checks',
@@ -289,8 +289,8 @@ export function LandingPage() {
                 <div className="step-number">2</div>
                 <h3>PulseCheck checks & measures</h3>
                 <p>
-                  The built-in timer checks due monitors every 30 seconds, records status codes,
-                  latency, and flags slow responses.
+                  Scheduled checks run every 5 minutes, record status codes and latency, and flag
+                  slow responses over 1000 ms.
                 </p>
               </div>
               <div className="card step-card">

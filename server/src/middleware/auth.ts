@@ -22,7 +22,7 @@ declare global {
 }
 
 export function hashSessionToken(token: string): string {
-  return crypto.createHash('sha256').update(token).digest('hex');
+  return crypto.createHmac('sha256', env.sessionSecret).update(token).digest('hex');
 }
 
 export async function createSession(userId: string): Promise<{ token: string; expiresAt: Date }> {
@@ -45,7 +45,7 @@ export function setSessionCookie(res: Response, token: string, expiresAt: Date):
   res.cookie(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: env.isProd && env.appUrl.startsWith('https://'),
+    secure: env.isProd,
     path: '/',
     expires: expiresAt,
   });
@@ -55,7 +55,7 @@ export function clearSessionCookie(res: Response): void {
   res.clearCookie(SESSION_COOKIE_NAME, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: env.isProd && env.appUrl.startsWith('https://'),
+    secure: env.isProd,
     path: '/',
   });
 }
@@ -107,19 +107,13 @@ function getAllowedOrigins(req: Request): Set<string> {
   };
 
   addOrigin(env.appUrl);
-  addOrigin(env.serverUrl);
 
   const host = req.headers.host;
   if (host) {
-    const proto = req.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+    const forwardedProto = req.headers['x-forwarded-proto'];
+    const protoHeader = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto;
+    const proto = req.secure || protoHeader?.split(',')[0].trim() === 'https' ? 'https' : 'http';
     addOrigin(`${proto}://${host}`);
-    if (!env.isProd) {
-      addOrigin(`http://${host}`);
-      addOrigin(`http://localhost:5173`);
-      addOrigin(`http://127.0.0.1:5173`);
-      addOrigin(`http://localhost:${env.port}`);
-      addOrigin(`http://127.0.0.1:${env.port}`);
-    }
   }
 
   return allowed;
@@ -175,44 +169,56 @@ export function requireSameOrigin(req: Request, res: Response, next: NextFunctio
   next();
 }
 
-// Simple per-IP rate limiter: 10 login attempts per 15 minutes.
+// Database-backed rate limiter: 10 login attempts per 15 minutes per IP (serverless-safe).
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 10;
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
-export function loginRateLimiter(req: Request, res: Response, next: NextFunction): void {
-  const key = req.ip || req.socket.remoteAddress || 'unknown';
-  const now = Date.now();
-  const entry = loginAttempts.get(key);
+export async function loginRateLimiter(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const ip = (req.ip || req.socket.remoteAddress || 'unknown').slice(0, 128);
+    const now = new Date();
+    const windowCutoff = new Date(now.getTime() - WINDOW_MS);
 
-  if (!entry || entry.resetAt <= now) {
-    loginAttempts.set(key, { count: 1, resetAt: now + WINDOW_MS });
-    next();
-    return;
-  }
-
-  if (entry.count >= MAX_ATTEMPTS) {
-    const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
-    res.setHeader('Retry-After', String(retryAfterSec));
-    res.status(429).json({
-      error: `Too many sign-in attempts. Please wait ${Math.ceil(retryAfterSec / 60)} minute(s) and try again.`,
-    });
-    return;
-  }
-
-  entry.count += 1;
-  next();
-}
-
-// Periodically prune stale rate-limit entries.
-setInterval(
-  () => {
-    const now = Date.now();
-    for (const [key, entry] of loginAttempts.entries()) {
-      if (entry.resetAt <= now) {
-        loginAttempts.delete(key);
+    const result = await prisma.$transaction(async (tx) => {
+      const existing = await tx.rateLimit.findUnique({ where: { ip } });
+      if (!existing || existing.windowStart < windowCutoff) {
+        const created = await tx.rateLimit.upsert({
+          where: { ip },
+          create: { ip, count: 1, windowStart: now },
+          update: { count: 1, windowStart: now },
+        });
+        return { blocked: false, windowStart: created.windowStart };
       }
+
+      if (existing.count >= MAX_ATTEMPTS) {
+        return { blocked: true, windowStart: existing.windowStart };
+      }
+
+      await tx.rateLimit.update({
+        where: { ip },
+        data: { count: { increment: 1 } },
+      });
+      return { blocked: false, windowStart: existing.windowStart };
+    });
+
+    if (result.blocked) {
+      const retryAfterSec = Math.max(
+        1,
+        Math.ceil((result.windowStart.getTime() + WINDOW_MS - now.getTime()) / 1000)
+      );
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: `Too many sign-in attempts. Please wait ${Math.ceil(retryAfterSec / 60)} minute(s) and try again.`,
+      });
+      return;
     }
-  },
-  5 * 60 * 1000
-).unref();
+
+    next();
+  } catch (err) {
+    next(err);
+  }
+}

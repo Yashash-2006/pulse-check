@@ -3,9 +3,10 @@ import { prisma } from '../db.js';
 import { env } from '../env.js';
 
 const MAX_EMAILS_PER_USER_PER_DAY = 10;
-const RETRY_DELAYS_MS = [1000, 3000, 9000];
+const RETRY_DELAYS_MS = [1000, 3000];
 
 let cachedTransport: nodemailer.Transporter | null | undefined;
+let warnedMissingSmtp = false;
 
 function getTransport(): nodemailer.Transporter | null {
   if (cachedTransport !== undefined) return cachedTransport;
@@ -36,7 +37,7 @@ export async function sendAlertEmail(params: {
   toEmail: string;
   subject: string;
   text: string;
-}): Promise<{ sent: boolean; mode: 'smtp' | 'console' | 'rate_limited' | 'failed' }> {
+}): Promise<{ sent: boolean; mode: 'smtp' | 'console' | 'skipped' | 'rate_limited' | 'failed' }> {
   const startOfDay = new Date();
   startOfDay.setUTCHours(0, 0, 0, 0);
 
@@ -65,10 +66,28 @@ export async function sendAlertEmail(params: {
 
   const transport = getTransport();
   if (!transport) {
+    if (env.isProd) {
+      if (!warnedMissingSmtp) {
+        console.warn(
+          '[PulseCheck Mailer] SMTP_HOST is not configured in production. Alert emails will be skipped.'
+        );
+        warnedMissingSmtp = true;
+      }
+      await prisma.emailLog.create({
+        data: {
+          userId: params.userId,
+          toEmail: params.toEmail,
+          subject: params.subject,
+          status: 'skipped_no_smtp',
+        },
+      });
+      return { sent: false, mode: 'skipped' };
+    }
+
     console.log('\n========================================');
     console.log('[PulseCheck Email (Console Mode)]');
     console.log(`To:      ${params.toEmail}`);
-    console.log(`From:    ${env.smtpFrom}`);
+    console.log(`From:    ${env.mailFrom}`);
     console.log(`Subject: ${params.subject}`);
     console.log('----------------------------------------');
     console.log(params.text);
@@ -89,7 +108,7 @@ export async function sendAlertEmail(params: {
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
     try {
       await transport.sendMail({
-        from: env.smtpFrom,
+        from: env.mailFrom,
         to: params.toEmail,
         subject: params.subject,
         text: params.text,

@@ -10,6 +10,7 @@ let failed = false;
 // Check relative markdown links in README.md and docs/*.md
 const mdFiles = [
   'README.md',
+  'DEPLOY.md',
   'CONTRIBUTING.md',
   'SECURITY.md',
   'CHANGELOG.md',

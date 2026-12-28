@@ -10,6 +10,8 @@ export interface User {
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
+  apiUnreachable: boolean;
+  apiErrorMessage: string | null;
   refreshUser: () => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, name?: string) => Promise<void>;
@@ -21,13 +23,25 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [apiUnreachable, setApiUnreachable] = useState(false);
+  const [apiErrorMessage, setApiErrorMessage] = useState<string | null>(null);
 
   const refreshUser = useCallback(async () => {
+    setLoading(true);
     try {
       const data = await apiRequest<{ user: User }>('/api/auth/me');
       setUser(data.user);
+      setApiUnreachable(false);
+      setApiErrorMessage(null);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
+        setUser(null);
+        setApiUnreachable(false);
+        setApiErrorMessage(null);
+      } else if (err instanceof ApiError && (err.status === 0 || err.status >= 500)) {
+        setApiUnreachable(true);
+        setApiErrorMessage(err.message);
+      } else {
         setUser(null);
       }
     } finally {
@@ -45,6 +59,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ email, password }),
     });
     setUser(data.user);
+    setApiUnreachable(false);
+    setApiErrorMessage(null);
   }, []);
 
   const register = useCallback(async (email: string, password: string, name?: string) => {
@@ -53,6 +69,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ email, password, name }),
     });
     setUser(data.user);
+    setApiUnreachable(false);
+    setApiErrorMessage(null);
   }, []);
 
   const signOut = useCallback(async () => {
@@ -61,7 +79,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, refreshUser, signIn, register, signOut }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        apiUnreachable,
+        apiErrorMessage,
+        refreshUser,
+        signIn,
+        register,
+        signOut,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

@@ -70,7 +70,7 @@ flowchart LR
 | Styling | Plain CSS with custom properties | Lightweight, zero runtime overhead, easy to match the dark calm theme. |
 | Charts | Inline SVG | Crisp, responsive response-time charts with no heavy chart library. |
 | Backend | Node.js + Express 4 + TypeScript | Simple, widely understood HTTP API with minimal boilerplate. |
-| Database | SQLite via Prisma 5 | Zero-install file database for local demos; switch to Postgres in one line. |
+| Database | PostgreSQL (Neon) via Prisma 5 | Serverless-ready Postgres with pooled connections (`DATABASE_URL`) and direct migrations (`DIRECT_URL`). |
 | Validation | Zod | Clear runtime validation and friendly error messages on every API route. |
 | Auth | bcryptjs + HTTP-only cookies | Pure-JS password hashing (no Windows build tools) and DB-backed sessions. |
 | Email | Nodemailer | Standard SMTP support with an easy console fallback during local development. |
@@ -87,11 +87,13 @@ flowchart TB
   User["User / Browser"] --> Client["React + Vite Client (/client)"]
   Public["Public Visitor"] --> Client
   Client -->|"Same-origin HTTP / Cookie"| API["Express API Server (/server)"]
-  API --> DB[("SQLite via Prisma")]
-  Scheduler["In-Process Timer (30s)"] --> Runner["SSRF-Safe Check Runner"]
+  Scheduler["GitHub Actions Cron (every 5 min)"] -->|"Bearer CRON_SECRET"| API
+  VercelCron["Vercel Daily Cron (cleanup)"] -->|"Bearer CRON_SECRET"| API
+  API --> DB[("PostgreSQL (Neon) via Prisma")]
+  API --> Runner["SSRF-Safe Check Runner"]
   Runner -->|"Pinned Public IP"| External["Monitored External APIs"]
   Runner --> DB
-  Runner --> Mailer["Nodemailer / Console Logger"]
+  Runner --> Mailer["Nodemailer / SMTP"]
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for component details and the database ER diagram.
@@ -148,18 +150,16 @@ npm run dev
 
 | Name | Example | Meaning |
 | --- | --- | --- |
-| `PORT` | `3000` | Port the Express API server listens on. |
-| `NODE_ENV` | `development` | Set to `production` when deployed behind HTTPS. |
-| `APP_URL` | `http://localhost:5173` | Frontend origin used for same-origin checks and links inside emails. |
-| `SERVER_URL` | `http://localhost:3000` | API server origin included in same-origin validation. |
-| `DATABASE_URL` | `"file:./dev.db"` | Database connection string (SQLite file path or Postgres URL). |
-| `SESSION_SECRET` | `change-me-to-a-long-random-string` | Random secret value for production deployments. |
-| `SMTP_HOST` | *(empty)* | SMTP server host. If empty, alert emails print to the server console. |
+| `DATABASE_URL` | `postgresql://...-pooler.../neondb?sslmode=require` | Neon Postgres pooled connection string used at runtime. |
+| `DIRECT_URL` | `postgresql://.../neondb?sslmode=require` | Neon Postgres direct connection string used by Prisma migrations. |
+| `SESSION_SECRET` | *(32+ random chars)* | Required secret (32+ chars) used to HMAC session tokens. |
+| `CRON_SECRET` | *(32+ random chars)* | Required Bearer secret (32+ chars) protecting `/api/cron/*`. |
+| `APP_URL` | `https://your-app.vercel.app` | Deployed site origin used for same-origin checks and email links. |
+| `SMTP_HOST` | *(empty or `smtp.resend.com`)* | Optional SMTP server host (Resend, Gmail SMTP, etc.). |
 | `SMTP_PORT` | `587` | SMTP port (`587` for STARTTLS, `465` for implicit TLS). |
-| `SMTP_SECURE` | `false` | Set `true` for port `465` implicit TLS. |
 | `SMTP_USER` | *(empty)* | Optional SMTP username. |
-| `SMTP_PASS` | *(empty)* | Optional SMTP password or app token. |
-| `SMTP_FROM` | `"PulseCheck Alerts <alerts@pulsecheck.dev>"` | Sender address shown on alert emails. |
+| `SMTP_PASS` | *(empty)* | Optional SMTP password or API key. |
+| `MAIL_FROM` | `"PulseCheck Alerts <alerts@your-domain.com>"` | Sender address shown on alert emails. |
 
 ---
 
@@ -178,6 +178,14 @@ pulsecheck/
 ```
 
 ---
+
+Ready to deploy? Follow the step-by-step Vercel + Neon guide in [DEPLOY.md](DEPLOY.md).
+
+### Deployment Architecture
+
+- **One Vercel project:** Static React client (`client/dist`) + Express serverless API (`/api/index.ts`).
+- **Database:** Neon Postgres (`DATABASE_URL` pooled + `DIRECT_URL` direct migrations).
+- **Scheduled checks:** Protected `GET /api/cron/run-checks` called every 5 minutes by `.github/workflows/run-checks.yml`, plus daily `GET /api/cron/cleanup` via Vercel Cron.
 
 ## API Overview
 
@@ -263,13 +271,13 @@ More detail is documented in [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Roadmap
 
-- [ ] Switch database to PostgreSQL with Prisma migrations
-- [ ] Move scheduled checks to BullMQ + Redis worker queue
+- [x] Switch database to PostgreSQL (Neon) with Prisma migrations
+- [x] Serverless Vercel deployment (one project: static client + `/api` function)
+- [x] External cron trigger via GitHub Actions every 5 minutes + daily Vercel cleanup cron
+- [ ] Move scheduled checks to BullMQ + Redis worker queue (for high-volume multi-region scale)
 - [ ] Add Slack and generic webhook alert channels
 - [ ] Support multi-region check probes
 - [ ] Add scoped API keys for CI/CD and automation
-- [ ] Add Dockerfile and docker-compose setup
-- [ ] Deploy a live public demo environment
 
 ---
 

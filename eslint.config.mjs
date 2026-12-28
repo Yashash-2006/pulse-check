@@ -11,7 +11,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['server/src/**/*.ts', 'server/tests/**/*.ts'],
+    files: ['server/src/**/*.ts', 'server/tests/**/*.ts', 'api/**/*.ts'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
