@@ -11,7 +11,7 @@
     "client"
   ],
   "scripts": {
-    "postinstall": "prisma generate --schema=server/prisma/schema.prisma",
+    "postinstall": "node -e \"const fs=require('fs'),cp=require('child_process');const p='node_modules/prisma/build/index.js';if(fs.existsSync(p)){cp.execFileSync(process.execPath,[p,'generate','--schema=server/prisma/schema.prisma'],{stdio:'inherit'});}\"",
     "dev": "concurrently -n server,client -c green,cyan \"npm --workspace server run dev\" \"npm --workspace client run dev\"",
     "build": "prisma generate --schema=server/prisma/schema.prisma && npm --workspace server run build && npm --workspace client run build",
     "vercel-build": "prisma generate --schema=server/prisma/schema.prisma && prisma migrate deploy --schema=server/prisma/schema.prisma && npm --workspace server run build && npm --workspace client run build",
